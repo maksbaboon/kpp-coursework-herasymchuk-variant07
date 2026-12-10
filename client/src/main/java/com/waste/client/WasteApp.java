@@ -2,20 +2,26 @@ package com.waste.client;
 
 import com.waste.client.model.*;
 import com.waste.client.net.ApiClient;
+import com.waste.client.service.CsvImportTask;
 import javafx.application.Application;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.geometry.Insets;
+import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
+import javafx.stage.FileChooser;
 import javafx.stage.Stage;
+
+import java.io.File;
 
 public class WasteApp extends Application {
     private final ApiClient api = new ApiClient();
     private final Label statusLabel = new Label("Готово до роботи");
+    private final ProgressBar progressBar = new ProgressBar(0);
 
     private final ObservableList<ContainerSite> sitesData = FXCollections.observableArrayList();
     private final ObservableList<Vehicle> vehiclesData = FXCollections.observableArrayList();
@@ -36,7 +42,14 @@ public class WasteApp extends Application {
         Button refreshAllBtn = new Button("Оновити всі дані з сервера");
         refreshAllBtn.setOnAction(e -> refreshAll());
 
-        HBox topBar = new HBox(10, refreshAllBtn);
+        Button importCsvBtn = new Button("Імпорт майданчиків з CSV");
+        importCsvBtn.setOnAction(e -> startCsvImport(stage, importCsvBtn));
+
+        progressBar.setPrefWidth(180);
+        progressBar.setVisible(false);
+
+        HBox topBar = new HBox(10, refreshAllBtn, importCsvBtn, progressBar);
+        topBar.setAlignment(Pos.CENTER_LEFT);
         topBar.setPadding(new Insets(8));
 
         HBox statusBar = new HBox(statusLabel);
@@ -49,10 +62,52 @@ public class WasteApp extends Application {
         root.setBottom(statusBar);
 
         stage.setTitle("Інформаційна система планування вивезення відходів (Варіант 7)");
-        stage.setScene(new Scene(root, 1050, 660));
+        stage.setScene(new Scene(root, 1060, 670));
         stage.show();
 
         refreshAll();
+    }
+
+    private void startCsvImport(Stage stage, Button importBtn) {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("Оберіть CSV-файл із контейнерними майданчиками");
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("CSV файли (*.csv)", "*.csv"));
+        File file = chooser.showOpenDialog(stage);
+        if (file == null) {
+            return;
+        }
+
+        CsvImportTask task = new CsvImportTask(file, api);
+        importBtn.setDisable(true);
+        progressBar.setVisible(true);
+        progressBar.progressProperty().bind(task.progressProperty());
+        setStatus("Виконується фоновий імпорт CSV...");
+
+        task.setOnSucceeded(e -> {
+            progressBar.progressProperty().unbind();
+            progressBar.setVisible(false);
+            importBtn.setDisable(false);
+            refreshAll();
+            String result = task.getValue();
+            setStatus("Фоновий імпорт CSV завершено");
+            Alert info = new Alert(Alert.AlertType.INFORMATION);
+            info.setTitle("Результат імпорту CSV");
+            info.setHeaderText(null);
+            info.setContentText(result);
+            info.showAndWait();
+        });
+
+        task.setOnFailed(e -> {
+            progressBar.progressProperty().unbind();
+            progressBar.setVisible(false);
+            importBtn.setDisable(false);
+            Throwable ex = task.getException();
+            showError("Помилка фонового імпорту CSV", ex == null ? "Невідома помилка" : ex.getMessage());
+        });
+
+        Thread worker = new Thread(task, "csv-import-thread");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     private void refreshAll() {
@@ -101,7 +156,8 @@ public class WasteApp extends Application {
         Button addBtn = new Button("Додати");
         addBtn.setOnAction(e -> {
             try {
-                ContainerSite s = new ContainerSite(null, codeF.getText(), addrF.getText(), distF.getText(), Integer.parseInt(cntF.getText().trim()));
+                int count = parseIntField(cntF, "Кількість контейнерів");
+                ContainerSite s = new ContainerSite(null, codeF.getText(), addrF.getText(), distF.getText(), count);
                 api.addSite(s);
                 refreshAll();
                 setStatus("Додано майданчик " + s.getCode());
@@ -115,10 +171,11 @@ public class WasteApp extends Application {
             ContainerSite sel = table.getSelectionModel().getSelectedItem();
             if (sel == null) { showError("Увага", "Оберіть рядок у таблиці"); return; }
             try {
+                int count = parseIntField(cntF, "Кількість контейнерів");
                 sel.setCode(codeF.getText());
                 sel.setAddress(addrF.getText());
                 sel.setDistrict(distF.getText());
-                sel.setContainersCount(Integer.parseInt(cntF.getText().trim()));
+                sel.setContainersCount(count);
                 api.updateSite(sel);
                 refreshAll();
                 setStatus("Оновлено майданчик ID=" + sel.getId());
@@ -179,7 +236,8 @@ public class WasteApp extends Application {
         Button addBtn = new Button("Додати");
         addBtn.setOnAction(e -> {
             try {
-                Vehicle v = new Vehicle(null, plateF.getText(), modelF.getText(), Double.parseDouble(capF.getText().trim()));
+                double cap = parseDoubleField(capF, "Об'єм кузова");
+                Vehicle v = new Vehicle(null, plateF.getText(), modelF.getText(), cap);
                 api.addVehicle(v);
                 refreshAll();
                 setStatus("Додано транспорт " + v.getPlateNumber());
@@ -193,9 +251,10 @@ public class WasteApp extends Application {
             Vehicle sel = table.getSelectionModel().getSelectedItem();
             if (sel == null) { showError("Увага", "Оберіть рядок у таблиці"); return; }
             try {
+                double cap = parseDoubleField(capF, "Об'єм кузова");
                 sel.setPlateNumber(plateF.getText());
                 sel.setModel(modelF.getText());
-                sel.setCapacityM3(Double.parseDouble(capF.getText().trim()));
+                sel.setCapacityM3(cap);
                 api.updateVehicle(sel);
                 refreshAll();
                 setStatus("Оновлено транспорт ID=" + sel.getId());
@@ -269,15 +328,13 @@ public class WasteApp extends Application {
         Button addBtn = new Button("Створити заявку");
         addBtn.setOnAction(e -> {
             try {
+                long siteId = parseLongField(siteIdF, "ID майданчика");
+                double f1 = parseDoubleField(f1F, "F1");
+                double f2 = parseDoubleField(f2F, "F2");
+                double f3 = parseDoubleField(f3F, "F3");
+
                 RemovalRequest r = new RemovalRequest(
-                    null,
-                    Long.parseLong(siteIdF.getText().trim()),
-                    RequestState.CREATED,
-                    Double.parseDouble(f1F.getText().trim()),
-                    Double.parseDouble(f2F.getText().trim()),
-                    Double.parseDouble(f3F.getText().trim()),
-                    0.0,
-                    null
+                    null, siteId, RequestState.CREATED, f1, f2, f3, 0.0, null
                 );
                 api.addRequest(r);
                 refreshAll();
@@ -292,10 +349,10 @@ public class WasteApp extends Application {
             RemovalRequest sel = table.getSelectionModel().getSelectedItem();
             if (sel == null) { showError("Увага", "Оберіть заявку в таблиці"); return; }
             try {
-                sel.setSiteId(Long.parseLong(siteIdF.getText().trim()));
-                sel.setFillLevel(Double.parseDouble(f1F.getText().trim()));
-                sel.setSanitaryRisk(Double.parseDouble(f2F.getText().trim()));
-                sel.setOverdueScore(Double.parseDouble(f3F.getText().trim()));
+                sel.setSiteId(parseLongField(siteIdF, "ID майданчика"));
+                sel.setFillLevel(parseDoubleField(f1F, "F1"));
+                sel.setSanitaryRisk(parseDoubleField(f2F, "F2"));
+                sel.setOverdueScore(parseDoubleField(f3F, "F3"));
                 api.updateRequest(sel);
                 refreshAll();
                 setStatus("Оновлено параметри заявки ID=" + sel.getId());
@@ -386,8 +443,8 @@ public class WasteApp extends Application {
             try {
                 Trip t = new Trip(
                     null,
-                    Long.parseLong(reqIdF.getText().trim()),
-                    Long.parseLong(vehIdF.getText().trim()),
+                    parseLongField(reqIdF, "ID заявки"),
+                    parseLongField(vehIdF, "ID транспорту"),
                     dateF.getText(),
                     driverF.getText()
                 );
@@ -404,8 +461,8 @@ public class WasteApp extends Application {
             Trip sel = table.getSelectionModel().getSelectedItem();
             if (sel == null) { showError("Увага", "Оберіть виїзд у таблиці"); return; }
             try {
-                sel.setRequestId(Long.parseLong(reqIdF.getText().trim()));
-                sel.setVehicleId(Long.parseLong(vehIdF.getText().trim()));
+                sel.setRequestId(parseLongField(reqIdF, "ID заявки"));
+                sel.setVehicleId(parseLongField(vehIdF, "ID транспорту"));
                 sel.setScheduledDate(dateF.getText());
                 sel.setDriverName(driverF.getText());
                 api.updateTrip(sel);
@@ -436,6 +493,42 @@ public class WasteApp extends Application {
         box.setPadding(new Insets(10));
         VBox.setVgrow(table, Priority.ALWAYS);
         return new Tab("Виїзди", box);
+    }
+
+    private long parseLongField(TextField field, String label) {
+        String raw = field.getText() == null ? "" : field.getText().trim();
+        if (raw.isEmpty()) {
+            throw new IllegalArgumentException("Заповніть поле «" + label + "»");
+        }
+        try {
+            return Long.parseLong(raw);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Поле «" + label + "» має бути цілим числом");
+        }
+    }
+
+    private int parseIntField(TextField field, String label) {
+        String raw = field.getText() == null ? "" : field.getText().trim();
+        if (raw.isEmpty()) {
+            throw new IllegalArgumentException("Заповніть поле «" + label + "»");
+        }
+        try {
+            return Integer.parseInt(raw);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Поле «" + label + "» має бути цілим числом");
+        }
+    }
+
+    private double parseDoubleField(TextField field, String label) {
+        String raw = field.getText() == null ? "" : field.getText().trim().replace(',', '.');
+        if (raw.isEmpty()) {
+            throw new IllegalArgumentException("Заповніть поле «" + label + "»");
+        }
+        try {
+            return Double.parseDouble(raw);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Поле «" + label + "» має бути числом");
+        }
     }
 
     private void setStatus(String text) {
