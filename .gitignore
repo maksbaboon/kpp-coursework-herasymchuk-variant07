@@ -1,12 +1,13 @@
+# Maven build directories
 target/
-*.war
-*.jar
-*.class
+server/target/
+client/target/
+
+# IDE files
 .idea/
 *.iml
 .vscode/
-.settings/
-.project
-.classpath
+
+# OS files
 .DS_Store
 Thumbs.db
