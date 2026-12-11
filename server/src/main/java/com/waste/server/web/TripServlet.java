@@ -4,7 +4,6 @@ import com.waste.server.model.Trip;
 import com.waste.server.service.TripService;
 import com.waste.server.util.JsonUtil;
 
-import javax.servlet.annotation.WebServlet;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
@@ -12,7 +11,6 @@ import java.io.IOException;
 import java.sql.SQLException;
 import java.util.Map;
 
-@WebServlet("/api/trips/*")
 public class TripServlet extends HttpServlet {
     private final TripService service = new TripService();
 

@@ -4,7 +4,6 @@ import com.waste.server.model.ContainerSite;
 import com.waste.server.service.ContainerSiteService;
 import com.waste.server.util.JsonUtil;
 
-import javax.servlet.annotation.WebServlet;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
@@ -12,7 +11,6 @@ import java.io.IOException;
 import java.sql.SQLException;
 import java.util.Map;
 
-@WebServlet("/api/sites/*")
 public class ContainerSiteServlet extends HttpServlet {
     private final ContainerSiteService service = new ContainerSiteService();
 
